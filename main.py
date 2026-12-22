@@ -7,7 +7,7 @@ orienta el escudo sin imagen referencial y dibuja las guías de inspección.
 
 Uso desde terminal:
     python procesar_punzon.py imagen_punzon_alterada.jpg
-    python procesar_punzon.py imagen.jpg -o salida.png --tolerancia 5 --rotacion-extra 0 --mostrar
+    python procesar_punzon.py imagen.jpg -o salida.png --tolerancia 5 --rotacion-extra 0
 """
 
 import argparse
@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Tuple
 
 import cv2
-import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -389,9 +388,6 @@ def main() -> None:
     parser.add_argument(
         "--rotacion-extra", type=int, default=0, help="Giro manual adicional (90, 180 o 270)."
     )
-    parser.add_argument(
-        "--mostrar", action="store_true", help="Muestra la imagen resultante con matplotlib."
-    )
     args = parser.parse_args()
 
     resultado = procesar_punzon(
@@ -405,12 +401,6 @@ def main() -> None:
     )
     resultado.save(args.salida)
     print(f"Imagen guardada en: {args.salida}")
-
-    if args.mostrar:
-        plt.figure(figsize=(8, 8))
-        plt.imshow(resultado)
-        plt.axis("off")
-        plt.show()
 
 
 if __name__ == "__main__":
