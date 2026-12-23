@@ -146,8 +146,8 @@ def detectar_rotacion_octagono(
         return 0.0
 
     desviaciones = []
-    for linea in lineas:
-        x1, y1, x2, y2 = linea[0]
+    for linea in np.reshape(lineas, (-1, 4)):
+        x1, y1, x2, y2 = linea
         ang = math.degrees(math.atan2(y2 - y1, x2 - x1))
         diff = ((ang + 22.5) % 45.0) - 22.5
         desviaciones.append(diff)
