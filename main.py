@@ -2,6 +2,7 @@
 API FastAPI para detección, centrado y alineación automática de punzones metálicos.
 """
 
+import base64
 import io
 import math
 import os
@@ -14,8 +15,19 @@ import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageDraw, ImageFont
+from pydantic import BaseModel
 
 app = FastAPI(title="API Procesador de Punzones")
+
+
+class ImagenBase64Request(BaseModel):
+    imagen_base64: str
+    tolerancia_grados: int = 5
+    factor_octagono: float = 0.0
+    offset_x: int = 0
+    offset_y: int = 0
+    corregir_rotacion: bool = True
+    rotacion_extra: int = 0
 
 
 def cargar_fuente(tamano: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -232,7 +244,7 @@ def procesar_punzon(
     ruta_imagen = str(ruta_imagen)
     img_bgr = cv2.imread(ruta_imagen)
     if img_bgr is None:
-        raise FileNotFoundError(f"No se encontró la imagen: {ruta_imagen}")
+        raise ValueError(f"No se pudo decodificar la imagen (formato inválido o archivo corrupto): {ruta_imagen}")
 
     h, w = img_bgr.shape[:2]
 
@@ -376,7 +388,7 @@ async def endpoint_procesar_punzon(
     corregir_rotacion: bool = Form(True),
     rotacion_extra: int = Form(0),
 ):
-    """Recibe una imagen de punzón y devuelve el PNG procesado con guías."""
+    """Recibe una imagen de punzón como archivo multipart y devuelve el PNG procesado."""
     contenido = await file.read()
     if not contenido:
         raise HTTPException(status_code=400, detail="El archivo enviado está vacío.")
@@ -402,6 +414,61 @@ async def endpoint_procesar_punzon(
         resultado.save(buffer, format="PNG")
         return Response(content=buffer.getvalue(), media_type="image/png")
 
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error procesando la imagen: {exc}") from exc
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+@app.post("/procesar-base64")
+async def endpoint_procesar_base64(payload: ImagenBase64Request):
+    """Recibe una imagen en Base64 dentro de un JSON y devuelve el PNG procesado."""
+    datos_b64 = (payload.imagen_base64 or "").strip()
+    if not datos_b64:
+        raise HTTPException(status_code=400, detail="El campo 'imagen_base64' está vacío.")
+
+    # Si viene con prefijo data URI (ej. data:image/jpeg;base64,...), lo quitamos
+    if "," in datos_b64:
+        datos_b64 = datos_b64.split(",", 1)[1].strip()
+
+    try:
+        contenido = base64.b64decode(datos_b64, validate=True)
+    except Exception:
+        # Fallback por si Power Automate añade saltos de línea o espacios
+        try:
+            datos_limpios = "".join(datos_b64.split())
+            contenido = base64.b64decode(datos_limpios)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Base64 inválido: {exc}") from exc
+
+    if not contenido:
+        raise HTTPException(status_code=400, detail="La imagen decodificada está vacía.")
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp:
+            tmp.write(contenido)
+            tmp_path = tmp.name
+
+        resultado = procesar_punzon(
+            ruta_imagen=tmp_path,
+            tolerancia_grados=payload.tolerancia_grados,
+            factor_octagono=payload.factor_octagono,
+            offset_x=payload.offset_x,
+            offset_y=payload.offset_y,
+            corregir_rotacion=payload.corregir_rotacion,
+            rotacion_extra=payload.rotacion_extra,
+        )
+
+        buffer = io.BytesIO()
+        resultado.save(buffer, format="PNG")
+        return Response(content=buffer.getvalue(), media_type="image/png")
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error procesando la imagen: {exc}") from exc
     finally:
