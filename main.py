@@ -82,8 +82,8 @@ def detectar_caja_octagono(
     lienzo_rgb: np.ndarray, ncx: int, ncy: int, r_ext: int
 ) -> Tuple[int, int, int]:
     """
-    1. Encuentra el centro usando la simetría de los bordes grabados del escudo central.
-    2. Mide el borde del octágono acotado entre 59% y 63% de r_ext.
+1. Encuentra el centro usando la simetría de los bordes grabados del escudo central.
+2. Mide el borde del octágono acotado entre 59% y 63% de r_ext.
     """
     gray = cv2.cvtColor(lienzo_rgb, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape[:2]
@@ -282,6 +282,8 @@ def procesar_punzon(
     r_oct = int(r * factor_octagono) if factor_octagono > 0 else auto_r_oct
 
     # 4. Detectar y corregir rotación fina (-22.5° a +22.5°) y orientación gruesa
+    angulo_rot = 0.0
+    giro_90 = 0
     if corregir_rotacion:
         angulo_rot = detectar_rotacion_octagono(lienzo, qcx, qcy, r_oct)
         if abs(angulo_rot) > 0.3:
@@ -370,6 +372,13 @@ def procesar_punzon(
             x_end = qcx + int(r * 1.05 * math.cos(rad))
             y_end = qcy + int(r * 1.05 * math.sin(rad))
             draw.line([(qcx, qcy), (x_end, y_end)], fill=(255, 190, 0), width=3)
+
+    print(
+        f"[DEBUG PUNZON] w={w} h={h} cx={cx} cy={cy} r={r} "
+        f"qcx={qcx} qcy={qcy} r_oct={r_oct} "
+        f"angulo_rot={angulo_rot:.2f} giro_90={giro_90}",
+        flush=True,
+    )
 
     return pil_img
 
