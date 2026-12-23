@@ -1,23 +1,21 @@
 """
-Detección, centrado y alineación automática de punzones metálicos.
-
-Separa el punzón del fondo (madera o blanco puro), detecta el contorno
-exterior y el octágono central, corrige la inclinación fina (-22.5° a +22.5°),
-orienta el escudo sin imagen referencial y dibuja las guías de inspección.
-
-Uso desde terminal:
-    python procesar_punzon.py imagen_punzon_alterada.jpg
-    python procesar_punzon.py imagen.jpg -o salida.png --tolerancia 5 --rotacion-extra 0
+API FastAPI para detección, centrado y alineación automática de punzones metálicos.
 """
 
-import argparse
+import io
 import math
+import os
+import tempfile
 from pathlib import Path
 from typing import Tuple
 
 import cv2
 import numpy as np
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 from PIL import Image, ImageDraw, ImageFont
+
+app = FastAPI(title="API Procesador de Punzones")
 
 
 def cargar_fuente(tamano: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -213,7 +211,6 @@ def orientar_arriba_escudo(
 
         bonus_0 = 1.02 if ang == 0 else 1.0
         score = float(simetria * factor_vertical * bonus_0)
-        print(f"  Orientación {ang:3d}° -> sim={simetria:.4f} | score={score:.4f}")
 
         if score > mejor_score:
             mejor_score = score
@@ -241,7 +238,6 @@ def procesar_punzon(
 
     # 1. Detectar círculo exterior completo
     cx, cy, r = detectar_circulo_exterior(img_bgr)
-    print(f"Círculo exterior detectado: cx={cx}, cy={cy}, radio={r}")
 
     # 2. Máscara circular sobre fondo blanco limpio
     mask = np.zeros((h, w), dtype=np.uint8)
@@ -272,7 +268,6 @@ def procesar_punzon(
     r_oct = int(r * factor_octagono) if factor_octagono > 0 else auto_r_oct
 
     # 4. Detectar y corregir rotación fina (-22.5° a +22.5°) y orientación gruesa
-    angulo_rot = 0.0
     if corregir_rotacion:
         angulo_rot = detectar_rotacion_octagono(lienzo, qcx, qcy, r_oct)
         if abs(angulo_rot) > 0.3:
@@ -305,7 +300,6 @@ def procesar_punzon(
             qcx = auto_qcx + offset_x
             qcy = auto_qcy + offset_y
             r_oct = int(r * factor_octagono) if factor_octagono > 0 else auto_r_oct
-        print(f"Giro grueso aplicado: {giro_90}°")
 
     if rotacion_extra != 0:
         m_ext = cv2.getRotationMatrix2D((qcx, qcy), -rotacion_extra, 1.0)
@@ -321,8 +315,6 @@ def procesar_punzon(
         qcx = auto_qcx + offset_x
         qcy = auto_qcy + offset_y
         r_oct = int(r * factor_octagono) if factor_octagono > 0 else auto_r_oct
-
-    print(f"Rotación fina corregida: {angulo_rot:+.2f}° | Final: ({qcx}, {qcy}, {r_oct})")
 
     # 5. Dibujar guías con Pillow
     pil_img = Image.fromarray(lienzo)
@@ -368,40 +360,50 @@ def procesar_punzon(
     return pil_img
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Detecta, centra y alinea imágenes de punzones metálicos."
-    )
-    parser.add_argument("imagen", help="Ruta de la imagen de entrada.")
-    parser.add_argument(
-        "-o", "--salida", default="punzon_resultado.png", help="Ruta de la imagen de salida."
-    )
-    parser.add_argument("--tolerancia", type=int, default=5, help="Tolerancia angular en grados.")
-    parser.add_argument(
-        "--factor-octagono", type=float, default=0.0, help="0.0 = detección automática."
-    )
-    parser.add_argument("--offset-x", type=int, default=0, help="Ajuste fino horizontal (px).")
-    parser.add_argument("--offset-y", type=int, default=0, help="Ajuste fino vertical (px).")
-    parser.add_argument(
-        "--sin-rotacion", action="store_true", help="Desactiva la corrección automática de rotación."
-    )
-    parser.add_argument(
-        "--rotacion-extra", type=int, default=0, help="Giro manual adicional (90, 180 o 270)."
-    )
-    args = parser.parse_args()
-
-    resultado = procesar_punzon(
-        ruta_imagen=args.imagen,
-        tolerancia_grados=args.tolerancia,
-        factor_octagono=args.factor_octagono,
-        offset_x=args.offset_x,
-        offset_y=args.offset_y,
-        corregir_rotacion=not args.sin_rotacion,
-        rotacion_extra=args.rotacion_extra,
-    )
-    resultado.save(args.salida)
-    print(f"Imagen guardada en: {args.salida}")
+@app.get("/")
+def health_check():
+    """Endpoint de verificación para Render."""
+    return {"status": "ok", "servicio": "API Procesador de Punzones"}
 
 
-if __name__ == "__main__":
-    main()
+@app.post("/procesar")
+async def endpoint_procesar_punzon(
+    file: UploadFile = File(...),
+    tolerancia_grados: int = Form(5),
+    factor_octagono: float = Form(0.0),
+    offset_x: int = Form(0),
+    offset_y: int = Form(0),
+    corregir_rotacion: bool = Form(True),
+    rotacion_extra: int = Form(0),
+):
+    """Recibe una imagen de punzón y devuelve el PNG procesado con guías."""
+    contenido = await file.read()
+    if not contenido:
+        raise HTTPException(status_code=400, detail="El archivo enviado está vacío.")
+
+    sufijo = Path(file.filename or "imagen.jpg").suffix or ".jpg"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=sufijo) as tmp:
+            tmp.write(contenido)
+            tmp_path = tmp.name
+
+        resultado = procesar_punzon(
+            ruta_imagen=tmp_path,
+            tolerancia_grados=tolerancia_grados,
+            factor_octagono=factor_octagono,
+            offset_x=offset_x,
+            offset_y=offset_y,
+            corregir_rotacion=corregir_rotacion,
+            rotacion_extra=rotacion_extra,
+        )
+
+        buffer = io.BytesIO()
+        resultado.save(buffer, format="PNG")
+        return Response(content=buffer.getvalue(), media_type="image/png")
+
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error procesando la imagen: {exc}") from exc
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
