@@ -12,7 +12,7 @@ from typing import Tuple
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel
@@ -244,7 +244,9 @@ def procesar_punzon(
     ruta_imagen = str(ruta_imagen)
     img_bgr = cv2.imread(ruta_imagen)
     if img_bgr is None:
-        raise ValueError(f"No se pudo decodificar la imagen (formato inválido o archivo corrupto): {ruta_imagen}")
+        raise ValueError(
+            f"No se pudo decodificar la imagen (formato inválido o archivo corrupto): {ruta_imagen}"
+        )
 
     h, w = img_bgr.shape[:2]
 
@@ -408,6 +410,52 @@ async def endpoint_procesar_punzon(
             offset_y=offset_y,
             corregir_rotacion=corregir_rotacion,
             rotacion_extra=rotacion_extra,
+        )
+
+        buffer = io.BytesIO()
+        resultado.save(buffer, format="PNG")
+        return Response(content=buffer.getvalue(), media_type="image/png")
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error procesando la imagen: {exc}") from exc
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+@app.post("/procesar-raw")
+async def endpoint_procesar_raw(request: Request):
+    """Recibe los bytes crudos de la imagen en el body y devuelve el PNG procesado."""
+    contenido = await request.body()
+    if not contenido:
+        raise HTTPException(status_code=400, detail="El cuerpo de la petición está vacío.")
+
+    if contenido.startswith(b"data:") and b"," in contenido:
+        contenido = base64.b64decode(contenido.split(b",", 1)[1].strip())
+    elif not (contenido.startswith(b"\xff\xd8") or contenido.startswith(b"\x89PNG")):
+        try:
+            texto = contenido.decode("ascii", errors="ignore").strip()
+            if texto:
+                contenido = base64.b64decode("".join(texto.split()))
+        except Exception:
+            pass
+
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp:
+            tmp.write(contenido)
+            tmp_path = tmp.name
+
+        resultado = procesar_punzon(
+            ruta_imagen=tmp_path,
+            tolerancia_grados=5,
+            factor_octagono=0.0,
+            offset_x=0,
+            offset_y=0,
+            corregir_rotacion=True,
+            rotacion_extra=0,
         )
 
         buffer = io.BytesIO()
