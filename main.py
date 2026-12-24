@@ -290,7 +290,8 @@ def procesar_punzon(
     fondo_blanco = np.full_like(img_rgb, 255)
     recortada = np.where(mask[:, :, None] == 255, img_rgb, fondo_blanco)
 
-    pad = int(r * 1.32)
+    # Margen ampliado para acomodar etiquetas de alta visibilidad sin recortes
+    pad = int(r * 1.50)
     lado = pad * 2
     lienzo = np.full((lado, lado, 3), 255, dtype=np.uint8)
 
@@ -366,7 +367,7 @@ def procesar_punzon(
     pil_img = Image.fromarray(lienzo)
     draw = ImageDraw.Draw(pil_img)
 
-    tam_fuente = max(18, int(r * 0.07))
+    tam_fuente = max(48, int(r * 0.15))
     fuente = cargar_fuente(tam_fuente)
 
     sq_x1, sq_y1 = qcx - r_oct, qcy - r_oct
@@ -381,20 +382,27 @@ def procesar_punzon(
         draw.line([(sq_x1, y), (sq_x1, min(y + paso, sq_y2))], fill=(255, 0, 0), width=grosor_cuadro)
         draw.line([(sq_x2, y), (sq_x2, min(y + paso, sq_y2))], fill=(255, 0, 0), width=grosor_cuadro)
 
-    largo_linea = int(r * 1.22)
+    largo_linea = int(r * 1.32)
+    margen_texto = max(8, int(tam_fuente * 0.2))
     for ang in range(0, 360, 45):
         rad = math.radians(-ang - 90)
         x_end = qcx + int(largo_linea * math.cos(rad))
         y_end = qcy + int(largo_linea * math.sin(rad))
-        grosor_linea = 3 if ang % 90 == 0 else 2
+        grosor_linea = 4 if ang % 90 == 0 else 3
         draw.line([(qcx, qcy), (x_end, y_end)], fill=(180, 30, 30), width=grosor_linea)
 
-        tx = qcx + int((r * 1.12) * math.cos(rad))
-        ty = qcy + int((r * 1.12) * math.sin(rad))
+        tx = qcx + int((r * 1.05) * math.cos(rad))
+        ty = qcy + int((r * 1.05) * math.sin(rad))
         texto = f"{ang}°"
         bbox = draw.textbbox((0, 0), texto, font=fuente)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        draw.text((tx - tw / 2, ty - th / 2), texto, fill=(255, 0, 0), font=fuente)
+        pos_x = min(max(margen_texto, tx - tw / 2), lado - tw - margen_texto)
+        pos_y = min(max(margen_texto, ty - th / 2), lado - th - margen_texto)
+
+        # Halo blanco ligero para mejorar contraste sobre metal o líneas
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+            draw.text((pos_x + dx, pos_y + dy), texto, fill=(255, 255, 255), font=fuente)
+        draw.text((pos_x, pos_y), texto, fill=(220, 0, 0), font=fuente)
 
     for delta in (-tolerancia_grados, tolerancia_grados):
         for base in (0, 180):
