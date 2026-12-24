@@ -7,6 +7,9 @@ import io
 import math
 import os
 import tempfile
+import threading
+import time
+import uuid
 from pathlib import Path
 from typing import Tuple
 
@@ -18,6 +21,33 @@ from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel
 
 app = FastAPI(title="API Procesador de Punzones")
+
+# Almacenamiento temporal de imágenes procesadas
+IMAGENES_TEMPORALES = {}
+LOCK_IMAGENES = threading.Lock()
+TTL_IMAGENES = 15 * 60  # 15 minutos
+
+
+def guardar_imagen_temporal(imagen_bytes: bytes) -> str:
+    """Guarda una imagen PNG temporalmente y devuelve su ID."""
+    ahora = time.time()
+    imagen_id = str(uuid.uuid4())
+
+    with LOCK_IMAGENES:
+        expiradas = [
+            key for key, value in IMAGENES_TEMPORALES.items()
+            if value["expira"] <= ahora
+        ]
+
+        for key in expiradas:
+            del IMAGENES_TEMPORALES[key]
+
+        IMAGENES_TEMPORALES[imagen_id] = {
+            "bytes": imagen_bytes,
+            "expira": ahora + TTL_IMAGENES,
+        }
+
+    return imagen_id
 
 
 class ImagenBase64Request(BaseModel):
@@ -389,6 +419,28 @@ def health_check():
     return {"status": "ok", "servicio": "API Procesador de Punzones"}
 
 
+@app.get("/imagen/{imagen_id}")
+def obtener_imagen_temporal(imagen_id: str):
+    """Devuelve una imagen PNG temporal mediante su identificador."""
+    with LOCK_IMAGENES:
+        imagen = IMAGENES_TEMPORALES.get(imagen_id)
+
+        if imagen is None:
+            raise HTTPException(status_code=404, detail="Imagen no encontrada o expirada.")
+
+        if imagen["expira"] <= time.time():
+            del IMAGENES_TEMPORALES[imagen_id]
+            raise HTTPException(status_code=404, detail="La imagen ha expirado.")
+
+        contenido = imagen["bytes"]
+
+    return Response(
+        content=contenido,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.post("/procesar")
 async def endpoint_procesar_punzon(
     file: UploadFile = File(...),
@@ -522,7 +574,18 @@ async def endpoint_procesar_base64(payload: ImagenBase64Request):
 
         buffer = io.BytesIO()
         resultado.save(buffer, format="PNG")
-        return Response(content=buffer.getvalue(), media_type="image/png")
+        png_bytes = buffer.getvalue()
+
+        imagen_id = guardar_imagen_temporal(png_bytes)
+
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={
+                "X-Imagen-Id": imagen_id,
+                "Cache-Control": "no-store",
+            },
+        )
 
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
